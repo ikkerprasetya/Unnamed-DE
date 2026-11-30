@@ -14,6 +14,8 @@
 #define LIST_HEIGHT 160
 #define MARGIN 12
 #define SPACING 6
+#define TEXT_SIZE 16
+#define DIRECTORY_MODE 0755
 #define POWER_DIRECTORY "/sys/class/power_supply"
 #define DASH 45         // ASCII code, nmcli marks hidden networks with two of them
 
@@ -186,7 +188,7 @@ static void on_mute(GtkButton *button, gpointer data) {
 }
 
 static gboolean apply_brightness(gpointer data) {
-    char text[16];
+    char text[TEXT_SIZE];
     char *arguments[4];
 
     (void)data;
@@ -267,10 +269,12 @@ static void add_row(const gchar *text, const gchar *ssid) {
     gtk_list_box_append(GTK_LIST_BOX(network_list), label);
 }
 
+// The connected network is listed first, then each other name once.
 static void on_refresh_done(GObject *source, GAsyncResult *result, gpointer data) {
     gboolean success;
     gchar *text = collect(source, result, &success);
     gchar **lines = g_strsplit(text, "\n", 0);
+    GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     GtkWidget *child;
     int ssid_start = G_MAXINT;
     int mode_start = G_MAXINT;
@@ -278,6 +282,7 @@ static void on_refresh_done(GObject *source, GAsyncResult *result, gpointer data
     int bars_start = G_MAXINT;
     int security_start = G_MAXINT;
     int count = 0;
+    int pass;
     int i;
 
     (void)data;
@@ -291,22 +296,32 @@ static void on_refresh_done(GObject *source, GAsyncResult *result, gpointer data
         signal_start = find_column(lines[0], "SIGNAL");
         bars_start = find_column(lines[0], "BARS");
         security_start = find_column(lines[0], "SECURITY");
-        for (i = 1; lines[i] != NULL; i++) {
-            gchar *ssid = column(lines[i], ssid_start, mode_start);
-            gchar *strength = column(lines[i], signal_start, bars_start);
-            gchar *security = column(lines[i], security_start, G_MAXINT);
-            gchar *row;
+        for (pass = 0; pass < 2; pass++) {
+            for (i = 1; lines[i] != NULL; i++) {
+                gboolean active = lines[i][0] == '*';
+                gchar *ssid;
+                gchar *strength;
+                gchar *security;
+                gchar *row;
 
-            if (ssid[0] != '\0' && !(ssid[0] == DASH && ssid[1] == DASH)) {
-                row = g_strdup_printf("%s%s  %s%%  %s", lines[i][0] == '*' ? "* " : "  ",
-                                      ssid, strength, security);
-                add_row(row, ssid);
-                g_free(row);
-                count++;
+                if (active != (pass == 0)) {
+                    continue;
+                }
+                ssid = column(lines[i], ssid_start, mode_start);
+                strength = column(lines[i], signal_start, bars_start);
+                security = column(lines[i], security_start, G_MAXINT);
+                if (ssid[0] != '\0' && !(ssid[0] == DASH && ssid[1] == DASH) &&
+                    g_hash_table_add(seen, g_strdup(ssid))) {
+                    row = g_strdup_printf("%s%s  %s%%  %s", active ? "* " : "  ",
+                                          ssid, strength, security);
+                    add_row(row, ssid);
+                    g_free(row);
+                    count++;
+                }
+                g_free(ssid);
+                g_free(strength);
+                g_free(security);
             }
-            g_free(ssid);
-            g_free(strength);
-            g_free(security);
         }
     }
     if (count == 0) {
@@ -316,6 +331,7 @@ static void on_refresh_done(GObject *source, GAsyncResult *result, gpointer data
             add_row("No networks found", NULL);
         }
     }
+    g_hash_table_destroy(seen);
     g_strfreev(lines);
     g_free(text);
     if (refresh_again) {
@@ -492,7 +508,7 @@ static void on_wallpaper_chosen(GObject *source, GAsyncResult *result, gpointer 
     path = g_file_get_path(file);
     directory = g_build_filename(g_get_user_config_dir(), "de", NULL);
     config = g_build_filename(directory, "wallpaper", NULL);
-    g_mkdir_with_parents(directory, 0755);
+    g_mkdir_with_parents(directory, DIRECTORY_MODE);
     if (path != NULL && g_file_set_contents(config, path, (gssize)strlen(path), NULL)) {
         gtk_label_set_text(GTK_LABEL(status_label), "Wallpaper updated");
     } else {
