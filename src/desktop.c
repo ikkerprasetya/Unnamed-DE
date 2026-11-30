@@ -1,5 +1,7 @@
 #include <gtk/gtk.h>
 
+#define WINDOW_WIDTH 800
+#define WINDOW_HEIGHT 600
 #define ICON_SIZE 48
 #define ICON_MIN 24
 #define ICON_MAX 96
@@ -11,6 +13,7 @@
 #define ROWS_PER_COLUMN 10
 #define ROWS_MIN 3
 #define ROWS_MAX 20
+#define ROWS_STEP 1
 #define REFRESH_SECONDS 3
 #define REFILL_DELAY_MS 150
 #define ENTRY_FADE_MS 220
@@ -28,6 +31,7 @@ static GHashTable *known;
 static gchar *loaded_path;
 static guint refill_source;
 static guint swap_source;
+static guint refresh_source;
 static gint icon_size = ICON_SIZE;
 
 static const gchar *desktop_directory(void) {
@@ -86,6 +90,7 @@ static gboolean swap_wallpaper(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+// The first wallpaper is set at once, later ones fade out and back in.
 static gboolean refresh_wallpaper(gpointer data) {
     gchar *path = read_wallpaper_path();
     gboolean first;
@@ -118,6 +123,7 @@ static void open_entry(GtkButton *button, gpointer data) {
     }
 }
 
+// Drops the reference taken when the reveal was scheduled.
 static void reveal_entry(gpointer data) {
     GtkWidget *button = GTK_WIDGET(data);
 
@@ -184,7 +190,9 @@ static void apply_icon_size(void) {
         if (image != NULL) {
             gtk_image_set_pixel_size(GTK_IMAGE(image), icon_size);
         }
-        gtk_label_set_max_width_chars(GTK_LABEL(label), label_chars());
+        if (label != NULL) {
+            gtk_label_set_max_width_chars(GTK_LABEL(label), label_chars());
+        }
     }
 }
 
@@ -209,6 +217,7 @@ static GList *read_names(const gchar *directory) {
     return g_list_sort(names, compare_names);
 }
 
+// Only names not seen before get the fade in, the rest appear at once.
 static void fill_icons(void) {
     const gchar *directory = desktop_directory();
     GHashTable *current = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
@@ -326,10 +335,10 @@ static GtkWidget *build_dock(void) {
     gtk_revealer_set_transition_type(GTK_REVEALER(revealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
     gtk_revealer_set_transition_duration(GTK_REVEALER(revealer), REVEAL_MS);
     gtk_box_append(GTK_BOX(sliders),
-                   build_slider("Icon size", ICON_MIN, ICON_MAX, ICON_STEP, ICON_SIZE,
+                   build_slider("Icon size", ICON_MIN, ICON_MAX, ICON_STEP, icon_size,
                                 G_CALLBACK(on_size_changed)));
     gtk_box_append(GTK_BOX(sliders),
-                   build_slider("Rows per column", ROWS_MIN, ROWS_MAX, 1, ROWS_PER_COLUMN,
+                   build_slider("Rows per column", ROWS_MIN, ROWS_MAX, ROWS_STEP, ROWS_PER_COLUMN,
                                 G_CALLBACK(on_rows_changed)));
     gtk_revealer_set_child(GTK_REVEALER(revealer), sliders);
     g_signal_connect(toggle, "clicked", G_CALLBACK(toggle_panel), revealer);
@@ -364,7 +373,7 @@ static void activate(GtkApplication *app, gpointer data) {
     load_css();
     gtk_window_set_title(GTK_WINDOW(window), "desktop_de");
     gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
-    gtk_window_set_default_size(GTK_WINDOW(window), 800, 600);
+    gtk_window_set_default_size(GTK_WINDOW(window), WINDOW_WIDTH, WINDOW_HEIGHT);
 
     picture = gtk_picture_new();
     gtk_widget_add_css_class(picture, "wall");
@@ -375,7 +384,7 @@ static void activate(GtkApplication *app, gpointer data) {
     gtk_window_set_child(GTK_WINDOW(window), overlay);
 
     refresh_wallpaper(NULL);
-    g_timeout_add_seconds(REFRESH_SECONDS, refresh_wallpaper, NULL);
+    refresh_source = g_timeout_add_seconds(REFRESH_SECONDS, refresh_wallpaper, NULL);
     gtk_window_present(GTK_WINDOW(window));
 }
 
@@ -385,6 +394,7 @@ int main(int argc, char **argv) {
 
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
     status = g_application_run(G_APPLICATION(app), argc, argv);
+    g_clear_handle_id(&refresh_source, g_source_remove);
     g_clear_handle_id(&refill_source, g_source_remove);
     g_clear_handle_id(&swap_source, g_source_remove);
     g_clear_object(&monitor);
