@@ -51,6 +51,10 @@ static gint label_chars(void) {
     return icon_size / LABEL_DIVISOR;
 }
 
+static gboolean is_hidden(const gchar *name) {
+    return name == NULL || name[0] == '.';
+}
+
 static void load_css(void) {
     g_autoptr(GtkCssProvider) provider = gtk_css_provider_new();
     g_autofree gchar *css = g_strdup_printf(
@@ -85,7 +89,9 @@ static gchar *read_wallpaper_path(void) {
 static gboolean swap_wallpaper(gpointer data) {
     (void)data;
     swap_source = 0;
-    gtk_picture_set_filename(GTK_PICTURE(picture), loaded_path);
+    if (loaded_path != NULL) {
+        gtk_picture_set_filename(GTK_PICTURE(picture), loaded_path);
+    }
     gtk_widget_remove_css_class(picture, "dim");
     return G_SOURCE_REMOVE;
 }
@@ -170,7 +176,8 @@ static GtkWidget *build_entry(const gchar *directory, const gchar *name,
                           free_uri, 0);
 
     if (fresh) {
-        guint delay = MIN(STAGGER_BASE_MS + order * STAGGER_STEP_MS, STAGGER_MAX_MS);
+        guint delay = MIN((guint)STAGGER_BASE_MS + order * STAGGER_STEP_MS,
+                          (guint)STAGGER_MAX_MS);
 
         gtk_widget_add_css_class(button, "fresh");
         g_timeout_add_once(delay, reveal_entry, g_object_ref(button));
@@ -209,7 +216,7 @@ static GList *read_names(const gchar *directory) {
         return NULL;
     }
     while ((name = g_dir_read_name(dir)) != NULL) {
-        if (name[0] != '.') {
+        if (!is_hidden(name)) {
             names = g_list_prepend(names, g_strdup(name));
         }
     }
@@ -256,10 +263,14 @@ static void schedule_refill(void) {
 
 static void on_directory_changed(GFileMonitor *source, GFile *file, GFile *other,
                                  GFileMonitorEvent event, gpointer data) {
+    g_autofree gchar *name = file != NULL ? g_file_get_basename(file) : NULL;
+
     (void)source;
-    (void)file;
     (void)other;
     (void)data;
+    if (is_hidden(name)) {
+        return;
+    }
     switch (event) {
     case G_FILE_MONITOR_EVENT_CREATED:
     case G_FILE_MONITOR_EVENT_DELETED:
