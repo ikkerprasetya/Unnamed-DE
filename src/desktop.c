@@ -132,11 +132,14 @@ static void on_wallpaper_changed(GFileMonitor *source, GFile *file, GFile *other
 
 static void watch_wallpaper(void) {
     g_autoptr(GFile) file = g_file_new_for_path(wallpaper_file);
+    g_autoptr(GError) error = NULL;
 
-    wallpaper_monitor = g_file_monitor_file(file, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
-    if (wallpaper_monitor != NULL) {
-        g_signal_connect(wallpaper_monitor, "changed", G_CALLBACK(on_wallpaper_changed), NULL);
+    wallpaper_monitor = g_file_monitor_file(file, G_FILE_MONITOR_WATCH_MOVES, NULL, &error);
+    if (wallpaper_monitor == NULL) {
+        g_warning("cannot watch %s: %s", wallpaper_file, (*error).message);
+        return;
     }
+    g_signal_connect(wallpaper_monitor, "changed", G_CALLBACK(on_wallpaper_changed), NULL);
 }
 
 static void open_entry(GtkButton *button, gpointer data) {
@@ -233,6 +236,16 @@ static void animate_entry(GtkWidget *button, guint order) {
     g_timeout_add_once(delay, reveal_entry, g_object_ref(button));
 }
 
+static void resize_entry(GtkWidget *button) {
+    GtkWidget *image = g_object_get_data(G_OBJECT(button), "icon");
+    GtkWidget *label = g_object_get_data(G_OBJECT(button), "label");
+
+    if (image != NULL) {
+        gtk_image_set_pixel_size(GTK_IMAGE(image), icon_size);
+    }
+    gtk_label_set_max_width_chars(GTK_LABEL(label), label_chars());
+}
+
 static GtkWidget *build_entry(const gchar *directory, const Entry *entry) {
     g_autofree gchar *path = g_build_filename(directory, (*entry).name, NULL);
     g_autoptr(GFile) file = g_file_new_for_path(path);
@@ -243,15 +256,14 @@ static GtkWidget *build_entry(const gchar *directory, const Entry *entry) {
     if ((*entry).icon != NULL) {
         GtkWidget *image = gtk_image_new_from_gicon((*entry).icon);
 
-        gtk_image_set_pixel_size(GTK_IMAGE(image), icon_size);
         gtk_box_append(GTK_BOX(box), image);
         g_object_set_data(G_OBJECT(button), "icon", image);
     }
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_MIDDLE);
-    gtk_label_set_max_width_chars(GTK_LABEL(label), label_chars());
     gtk_box_append(GTK_BOX(box), label);
     g_object_set_data(G_OBJECT(button), "label", label);
     gtk_button_set_child(GTK_BUTTON(button), box);
+    resize_entry(button);
     gtk_widget_set_tooltip_text(button, (*entry).title);
     gtk_widget_add_css_class(button, "entry");
     g_signal_connect_data(button, "clicked", G_CALLBACK(open_entry), g_file_get_uri(file),
@@ -277,6 +289,7 @@ static void fill_icons(void) {
         }
         g_hash_table_add(current, g_strdup((*entry).name));
         gtk_flow_box_append(GTK_FLOW_BOX(flow), button);
+        gtk_widget_set_focusable(gtk_widget_get_parent(button), FALSE);
     }
     g_list_free_full(entries, free_entry);
     g_hash_table_unref(known);
@@ -326,15 +339,18 @@ static void on_directory_changed(GFileMonitor *source, GFile *file, GFile *other
 static void watch_directory(void) {
     const gchar *directory = desktop_directory();
     g_autoptr(GFile) file = NULL;
+    g_autoptr(GError) error = NULL;
 
     if (directory == NULL) {
         return;
     }
     file = g_file_new_for_path(directory);
-    directory_monitor = g_file_monitor_directory(file, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
-    if (directory_monitor != NULL) {
-        g_signal_connect(directory_monitor, "changed", G_CALLBACK(on_directory_changed), NULL);
+    directory_monitor = g_file_monitor_directory(file, G_FILE_MONITOR_WATCH_MOVES, NULL, &error);
+    if (directory_monitor == NULL) {
+        g_warning("cannot watch %s: %s", directory, (*error).message);
+        return;
     }
+    g_signal_connect(directory_monitor, "changed", G_CALLBACK(on_directory_changed), NULL);
 }
 
 static void apply_icon_size(void) {
@@ -342,14 +358,7 @@ static void apply_icon_size(void) {
 
     for (child = gtk_widget_get_first_child(flow); child != NULL;
          child = gtk_widget_get_next_sibling(child)) {
-        GtkWidget *button = gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(child));
-        GtkWidget *image = g_object_get_data(G_OBJECT(button), "icon");
-        GtkWidget *label = g_object_get_data(G_OBJECT(button), "label");
-
-        if (image != NULL) {
-            gtk_image_set_pixel_size(GTK_IMAGE(image), icon_size);
-        }
-        gtk_label_set_max_width_chars(GTK_LABEL(label), label_chars());
+        resize_entry(gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(child)));
     }
 }
 
